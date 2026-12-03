@@ -33,9 +33,9 @@ def main():
 
     parser = argparse.ArgumentParser()
     #/mn/stornext/d16/cmbco/bp/mathew/spider_data
-    parser.add_argument('--out-dir', type=str, action='store', help='output directory', default='/mn/stornext/d5/data/sureng/spider_commander/inst_files')
+    parser.add_argument('--out-dir', type=str, action='store', help='output directory', default='/mn/stornext/d23/cmbco/globe/spider/inst')
 
-    parser.add_argument('--det-lists', type=str, action='store', help='directory containing the detector list files', default='/mn/stornext/d5/data/hke/commander3/BP9/data')
+    parser.add_argument('--det-lists', type=str, action='store', help='directory containing the detector list files', default='/mn/stornext/d23/cmbco/globe/spider/inst')
     #/mn/stornext/d16/cmbco/bp/mathew/spider_data
     parser.add_argument('--bandpass-dir', type=str, action='store', help='directory with the bandpass files', default='/mn/stornext/d16/cmbco/spider/bandpass')
 
@@ -46,7 +46,12 @@ def main():
 
     version = args.version
 
-    detlists = {freq: np.genfromtxt(os.path.join(args.det_lists, spider.detlist_name(freq)), dtype=str) for freq in spider.freqs}
+    # Stop rather than replace an existing instrument file
+    out_path = os.path.join(outDir, spider.instrument_filename(version))
+    if os.path.exists(out_path):
+        raise FileExistsError(out_path + ' already exists; pass a new --version or another --out-dir.')
+
+    detlists ={freq: np.genfromtxt(os.path.join(args.det_lists, spider.detlist_name(freq)), dtype=str) for freq in spider.freqs}
 
     inst_file = inst.commander_instrument(outDir, spider.instrument_filename(version), version, 'w')
 

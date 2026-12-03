@@ -51,7 +51,8 @@ def main():
 
     parser = argparse.ArgumentParser()
 
-    parser.add_argument('--out-dir', type=str, action='store', default=os.getcwd(), 
+    parser.add_argument('--out-dir', type=str, action='store',
+                        default='/mn/stornext/d23/cmbco/globe/spider/tod/v5',
                         help='path to output data structure you want to generate')
 
     parser.add_argument('--num-procs', type=int, action='store', default=1, 
@@ -91,6 +92,18 @@ def main():
     args = parser.parse_args()
 
     args.version = 5
+
+    # Stop rather than overwrite TOD files that already exist. Only --restart, which finishes a
+    # stopped run, may reuse them.
+    if not args.restart:
+        # If any of these exist, end the run
+        existing = [f'spider_{freq}_{chunk:06d}.h5' for freq in args.freqs
+                    for chunk in range(args.chunks[0], args.chunks[1])
+                    if os.path.exists(os.path.join(args.out_dir, f'spider_{freq}_{chunk:06d}.h5'))]
+        if existing:
+            raise FileExistsError(f'{len(existing)} TOD files already exist in {args.out_dir} '
+                                  f'(e.g. {existing[0]}); use another --out-dir, or --restart '
+                                  'to finish a stopped run.')
 
     U = sa.Unifile(default_latest=True, flight=1)
 
@@ -238,11 +251,14 @@ def make_chunk(comm_tod, freq, chunk, args):
             lon, lat, psi= UM.get_det_coords(det, coord='G', **chunkdict)
         except ValueError as e:
             print('No det pointing + psi in: ', freq, chunk, det)
-            # add fake, completely flagged data to fill the chunk
-            fake_data = np.ones(nsamps)
+            # add fake, completely flagged data to fill the chunk.
+            # Integers, like the real pix, psi bins and flag: the Huffman symbols are shared by
+            # all detectors of the chunk, and float data would store them all as floats, which
+            # Commander4's decoder rejects.
+            fake_data = np.ones(nsamps, dtype=np.int64)
             comm_tod.add_field(prefix + '/pix', fake_data, compArray)
             comm_tod.add_field(prefix + '/psi', fake_data, compArray)
-            comm_tod.add_field(prefix + '/tod', fake_data)
+            comm_tod.add_field(prefix + '/tod', fake_data.astype(np.float64))
             comm_tod.add_field(prefix + '/flag', fake_data, compArray)
             comm_tod.add_field(prefix + '/scalars', scalars)
 
