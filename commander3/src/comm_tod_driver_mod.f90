@@ -221,6 +221,14 @@ contains
     if (btest(oper,SD_ORB)) then
        call timer%start(TOD_ORBITAL, tod%band)
        call tod%construct_orbital_dipole(sd, det)
+       if (.false.) then
+          open(58,file='orb.dat', recl=1024)
+          do i = 1, sd%ntod
+             write(58,*) i, sd%s_orb(i,1,0)
+          end do
+          close(58)
+          stop
+       end if
        call timer%stop(TOD_ORBITAL, tod%band)
     end if
 
@@ -276,6 +284,7 @@ contains
              if (allocated(sd%s_zodi))   call tod%Tbol(d)%p%convolve("full", "convolve", sd%s_zodi(:,j,h), sd%plan_fwd, sd%plan_back)
              if (allocated(sd%s_objctr)) call tod%Tbol(d)%p%convolve("full", "convolve", sd%s_objctr(:,j,h), sd%plan_fwd, sd%plan_back)
              if (allocated(sd%s_gain))   call tod%Tbol(d)%p%convolve("full", "convolve", sd%s_gain(:,j,h), sd%plan_fwd, sd%plan_back)
+             if (allocated(sd%s_line))   call tod%Tbol(d)%p%convolve("full", "convolve", sd%s_line(:,j,h), sd%plan_fwd, sd%plan_back)
           end do
        end do
 
@@ -621,7 +630,7 @@ contains
     real(sp)     :: threshold
     real(dp)     :: t1, t2
     real(dp), allocatable, dimension(:)   :: A, b
-    real(sp), allocatable, dimension(:,:) :: s_invsqrtN, mask_lowres, s_buf
+    real(sp), allocatable, dimension(:,:) :: s_invsqrtN, mask_lowres, s_cal, s_sub
     real(dp), allocatable, dimension(:,:) :: dipole_mod
     type(comm_scandata) :: sd
     logical(lgt) :: smooth_
@@ -677,85 +686,91 @@ contains
        ! Set up filtered calibration signal, conditional contribution and mask
        call timer%start(timer_id, tod%band)
        call tod%downsample_tod(sd%s_orb(:,1,0), ext)
-       allocate(s_invsqrtN(ext(1):ext(2), tod%ndet))      ! s * invN
-       allocate(s_buf(sd%ntod, sd%ndet))
+       allocate(s_invsqrtN(ext(1):ext(2), tod%ndet))      ! s * sqrtInvN
+       allocate(s_cal(sd%ntod, sd%ndet))
+       allocate(s_sub(sd%ntod, sd%ndet))
        allocate(mask_lowres(ext(1):ext(2), tod%ndet))
        do j = 1, tod%ndet
           if (.not. tod%scans(i)%d(j)%accept) cycle
           call tod%downsample_tod(sd%mask(:,j), ext, mask_lowres(:,j), threshold=threshold)
-          !if (size(sd%mask(:,j)) > 0) write(*,*) "fsky", sum(sd%mask(:,j))/size(sd%mask(:,j)), sum(mask_lowres(:,j))/size(mask_lowres(:,j))
           if (trim(mode) == 'abscal') then
              if (trim(tod%abscal_comps) == 'orbital') then
-               call tod%downsample_tod(sd%s_orb(:,j,0), ext, s_invsqrtN(:,j))
+                ! Calibrator = only orbital CMB dipole
+                s_cal(:,j) = sd%s_orb(:,j,0)
              else if (trim(tod%abscal_comps) == 'full') then
                 ! Calibrator = total signal
-                s_buf(:,j) = sd%s_tot(:,j,0,1)
-                !call fill_all_masked(s_buf(:,j), sd%mask(:,j), sd%ntod, .false., real(tod%scans(i)%d(j)%N_psd%sigma0, sp), handle, tod%scans(i)%chunk_num)
-                call tod%downsample_tod(s_buf(:,j), ext, s_invsqrtN(:,j))
-
-!!$                if (j == 2) then
-!!$                   write(*,*) 'a'
-!!$                   open(58,file='calib_6700.dat', recl=1024)
-!!$                   do k = 1, size(s_invsqrtN(:,j))
-!!$                      write(58,*) k, s_invsqrtN(k,j)
-!!$                   end do                   
-!!$                   close(58)
-!!$                end if
+                s_cal(:,j) = sd%s_tot(:,j,0,1)
              else
-                s_buf(:,j) = sd%s_gain(:,j,0)
-                !call fill_all_masked(s_buf(:,j), sd%mask(:,j), sd%ntod, .false., real(tod%scans(i)%d(j)%N_psd%sigma0, sp), handle, tod%scans(i)%chunk_num)
-                call tod%downsample_tod(s_buf(:,j), ext, s_invsqrtN(:,j))
+                ! Calibrator = s_gain (= typically cmb) + orbital
+                s_cal(:,j) = sd%s_gain(:,j,0) + sd%s_orb(:,j,0)
              end if
           else if (trim(mode) == 'imbal' .and. tod%nhorn == 2) then
              ! Calibrator = common mode signal
-             s_buf(:,j) = tod%scans(i)%d(j)%gain*(sd%s_tot(:,j,1,1) + sd%s_tot(:,j,2,1))
-             call fill_all_masked(s_buf(:,j), sd%mask(:,j), sd%ntod, .false., &
+             ! HKE: I'm surprised to see the gain in this expression...?
+             s_cal(:,j) = tod%scans(i)%d(j)%gain*(sd%s_tot(:,j,1,1) + sd%s_tot(:,j,2,1))
+             ! HKE: this is old-style inpainting; should be updated to s_tot 
+             call fill_all_masked(s_cal(:,j), sd%mask(:,j), sd%ntod, .false., &
                & real(tod%scans(i)%d(j)%N_psd%sigma0, sp), handle, tod%scans(i)%chunk_num)
-             call tod%downsample_tod(s_buf(:,j), ext, s_invsqrtN(:,j))
-          else
-             ! Calibrator = total signal
-             s_buf(:,j) = sd%s_tot(:,j,0,1)
-             !call fill_all_masked(s_buf(:,j), sd%mask(:,j), sd%ntod, .false., real(tod%scans(i)%d(j)%N_psd%sigma0, sp), handle, tod%scans(i)%chunk_num)
-             call tod%downsample_tod(s_buf(:,j), ext, s_invsqrtN(:,j))
+          else if (trim(mode) == 'relcal') then
+             if (trim(tod%abscal_comps) == 'orbital') then
+                ! HKE: Testing using only orbital dipole for relative calibration
+                s_cal(:,j) = sd%s_orb(:,j,0)
+             else
+                ! Calibrator = total signal
+                s_cal(:,j) = sd%s_tot(:,j,0,1)
+             end if
           end if
+          call tod%downsample_tod(s_cal(:,j), ext, s_invsqrtN(:,j))
        end do
 
        ! [Debug] if (tod%myid == 0) write(*,*) '|    --> Passed the loop with downsampls tod'!(mode)
-!!$       call multiply_inv_N(tod, i, s_invsqrtN, sampfreq=tod%samprate_lowres, pow=0.5d0)
-       do j = 1, tod%ndet
-          if (.not. tod%scans(i)%d(j)%accept) cycle
-          s_invsqrtN(:,j) = s_invsqrtN(:,j) / tod%scans(i)%d(j)%N_psd%sigma0
-       end do
+       ! Multiply with sqrtInvN; use diagonal if the noise model is very uncertain
+       if (tod%diag_invN_gain .or. trim(mode) == 'relcal') then
+          do j = 1, tod%ndet
+             if (.not. tod%scans(i)%d(j)%accept) cycle
+             s_invsqrtN(:,j) = s_invsqrtN(:,j) / tod%scans(i)%d(j)%N_psd%sigma0
+          end do
+       else
+          call multiply_inv_N(tod, i, s_invsqrtN, sampfreq=tod%samprate_lowres, pow=0.5d0)
+       end if
 
-!!$       write(*,*) 'b'
-!!$       open(58,file='calib2_6700.dat', recl=1024)
-!!$       do k = ext(1), ext(2)
-!!$          if (mask_lowres(k,2) == 1.) write(58,*) k, s_invsqrtN(k,2)
-!!$       end do
-!!$       close(58)
-       
+       ! Set up signal to be subtracted from TOD during calibration,
+       ! and compute contribution for current scan
        if (trim(mode) == 'abscal' .or. trim(mode) == 'relcal' .or. trim(mode) == 'imbal') then
           ! Constant gain terms; accumulate contribution from this scan
           do j = 1, tod%ndet
              if (.not. tod%scans(i)%d(j)%accept) cycle
              if (trim(mode) == 'abscal') then
                 if (trim(tod%abscal_comps) == 'orbital') then
-                  s_buf(:,j) = real(tod%gain0(0),sp) * (sd%s_tot(:,j,0,1) - sd%s_orb(:,j,0)) + &
+                   !if (j == 6 .and. tod%scanid(i)== 3000) write(*,*) 'driver', tod%gain0(0), tod%gain0(j), tod%scans(i)%d(j)%dgain
+                  s_sub(:,j) = real(tod%gain0(0),sp) * (sd%s_tot(:,j,0,1) - sd%s_orb(:,j,0)) + &
                        & real(tod%gain0(j) + tod%scans(i)%d(j)%dgain,sp) * sd%s_tot(:,j,0,1)
                 else if (trim(tod%abscal_comps) == 'full') then
-                  s_buf(:,j) = real(tod%gain0(j) + tod%scans(i)%d(j)%dgain,sp) * sd%s_tot(:,j,0,1)
-                else
-                  s_buf(:,j) = real(tod%gain0(0),sp) * (sd%s_tot(:,j,0,1) - sd%s_gain(:,j,0)) + &
+                  s_sub(:,j) = real(tod%gain0(j) + tod%scans(i)%d(j)%dgain,sp) * sd%s_tot(:,j,0,1)
+               else
+                  ! Only CMB
+                  s_sub(:,j) = real(tod%gain0(0),sp) * (sd%s_tot(:,j,0,1) - sd%s_gain(:,j,0) - sd%s_orb(:,j,0)) + &
                        & real(tod%gain0(j) + tod%scans(i)%d(j)%dgain,sp) * sd%s_tot(:,j,0,1)
                 end if
              else if (trim(mode) == 'relcal') then
-                s_buf(:,j) = real(tod%gain0(0) + tod%scans(i)%d(j)%dgain,sp) * sd%s_tot(:,j,0,1)
+                !if (j == 6 .and. tod%scanid(i)== 3000) write(*,*) 'driver relcal', tod%gain0(0), tod%scans(i)%d(j)%dgain
+                !s_sub(:,j) = real(tod%gain0(0) + tod%scans(i)%d(j)%dgain,sp) * sd%s_tot(:,j,0,1)
+                ! HKE: Testing using only CMB for relative calibration
+                !s_sub(:,j) = real(tod%gain0(0) + tod%scans(i)%d(j)%dgain,sp) * sd%s_tot(:,j,0,1) + &
+                !     & real(tod%gain0(j),sp) * (sd%s_tot(:,j,0,1) - sd%s_gain(:,j,0) - sd%s_orb(:,j,0)) 
+                ! HKE: Testing using only CMB for relative calibration
+                if (trim(tod%abscal_comps) == 'orbital') then
+                   s_sub(:,j) = real(tod%gain0(0) + tod%scans(i)%d(j)%dgain,sp) * sd%s_tot(:,j,0,1) + &
+                        & real(tod%gain0(j),sp) * (sd%s_tot(:,j,0,1) - sd%s_orb(:,j,0))
+                else
+                   s_sub(:,j) = real(tod%gain0(0) + tod%scans(i)%d(j)%dgain,sp) * sd%s_tot(:,j,0,1)
+                end if
              else if (trim(mode) == 'imbal') then
-                s_buf(:,j) = tod%scans(i)%d(j)%gain * (sd%s_tot(:,j,1,1) - sd%s_tot(:,j,2,1))
+                s_sub(:,j) = tod%scans(i)%d(j)%gain * (sd%s_tot(:,j,1,1) - sd%s_tot(:,j,2,1))
              end if
           end do
-          call accumulate_abscal(tod, i, sd%mask, s_buf, s_invsqrtN, A, b, handle, &
-               & out=.true., mask_lowres=mask_lowres, tod_arr=sd%tod, s_highres=sd%s_tot(:,:,0,1))
+          call accumulate_abscal(tod, i, sd%mask, s_sub, s_invsqrtN, A, b, handle, mode, &
+               & out=.true., mask_lowres=mask_lowres, tod_arr=sd%tod, s_highres=sd%s_tot(:,:,0,1), s_cal=s_cal)
        else if (trim(mode) == 'total') then
           call calculate_tot_gain_per_scan(tod, i, s_invsqrtN, sd%mask, sd%s_tot(:,:,0,1), &
                & handle, mask_lowres=mask_lowres, tod_arr=sd%tod)
@@ -777,7 +792,7 @@ contains
        tod%scans(i)%proctime   = tod%scans(i)%proctime   + t2-t1
        tod%scans(i)%n_proctime = tod%scans(i)%n_proctime + 1
        call dealloc_scan_data(sd)
-       deallocate(s_invsqrtN, s_buf, mask_lowres)
+       deallocate(s_invsqrtN, s_cal, s_sub, mask_lowres)
     end do
 
 
@@ -789,6 +804,7 @@ contains
     ! Perform sampling operations
     if (trim(mode) == 'abscal') then
        call sample_abscal_from_orbital(tod, handle, A, b)
+       !call sample_abscal_by_median(tod, handle)
     else if (trim(mode) == 'relcal') then
        call sample_relcal(tod, handle, A, b)
     else if (trim(mode) == 'deltaG') then

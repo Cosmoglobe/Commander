@@ -94,16 +94,21 @@ contains
        r_fill = r_fill - (tod%gain0(0) + tod%gain0(j)) * s_tot(:,j)
        call tod%downsample_tod(r_fill, ext, residual(:,j))
     end do
-    !call multiply_inv_N(tod, scan_id, residual, sampfreq=tod%samprate_lowres, pow=0.5d0)
-    do j = 1, ndet
-       if (.not. tod%scans(scan_id)%d(j)%accept) cycle
-       residual(:,j) = residual(:,j) / tod%scans(scan_id)%d(j)%N_psd%sigma0
-    end do
+
+    if (tod%diag_invN_gain) then
+       do j = 1, ndet
+          if (.not. tod%scans(scan_id)%d(j)%accept) cycle
+          residual(:,j) = residual(:,j) / tod%scans(scan_id)%d(j)%N_psd%sigma0
+       end do
+    else
+       call multiply_inv_N(tod, scan_id, residual, sampfreq=tod%samprate_lowres, pow=0.5d0)
+    end if
 
     do j = 1, ndet
        if (.not. tod%scans(scan_id)%d(j)%accept) then
-          tod%scans(scan_id)%d(j)%gain  = 0.d0
-          tod%scans(scan_id)%d(j)%dgain = 0.d0
+          tod%scans(scan_id)%d(j)%gain            = 0.d0
+          tod%scans(scan_id)%d(j)%dgain           = 0.d0
+          tod%scans(scan_id)%d(j)%gain_contrib(3) = 0.d0
        else
           if (present(mask_lowres)) then
              tod%scans(scan_id)%d(j)%dgain         = sum(s_invsqrtN(:,j) * residual(:,j) * mask_lowres(:,j))
@@ -111,6 +116,8 @@ contains
           else
              tod%scans(scan_id)%d(j)%dgain         = sum(s_invsqrtN(:,j) * residual(:,j))
              tod%scans(scan_id)%d(j)%gain_invsigma = sum(s_invsqrtN(:,j) ** 2)
+             tod%scans(scan_id)%d(j)%gain_contrib(3) = &
+                  & tod%scans(scan_id)%d(j)%dgain / tod%scans(scan_id)%d(j)%gain_invsigma
           end if
 !!$          tod%scans(scan_id)%d(j)%dgain         = sum(r_fill(:)  * s_tot(:,j) * mask(:,j)) / tod%scans(scan_id)%d(j)%N_psd%sigma0**2
 !!$          tod%scans(scan_id)%d(j)%gain_invsigma = sum(s_tot(:,j) * s_tot(:,j) * mask(:,j)) / tod%scans(scan_id)%d(j)%N_psd%sigma0**2
@@ -236,11 +243,15 @@ contains
        call fill_all_masked(r_fill, mask(:,j), ntod, trim(tod%operation) == 'sample', real(tod%scans(scan_id)%d(j)%N_psd%sigma0, sp), handle, tod%scans(scan_id)%chunk_num, tod%scans(scan_id)%d(j)%gain, s_tot(:,j))
        call tod%downsample_tod(r_fill, ext, residual(:,j))
     end do
-!!$    call multiply_inv_N(tod, scan_id, residual, sampfreq=tod%samprate_lowres, pow=0.5d0)
-    do j = 1, ndet
-       if (.not. tod%scans(scan_id)%d(j)%accept) cycle
-       residual(:,j) = residual(:,j) / tod%scans(scan_id)%d(j)%N_psd%sigma0
-    end do
+
+    if (tod%diag_invN_gain) then
+       do j = 1, ndet
+          if (.not. tod%scans(scan_id)%d(j)%accept) cycle
+          residual(:,j) = residual(:,j) / tod%scans(scan_id)%d(j)%N_psd%sigma0
+       end do
+    else
+       call multiply_inv_N(tod, scan_id, residual, sampfreq=tod%samprate_lowres, pow=0.5d0)
+    end if
 
     do j = 1, ndet
        if (.not. tod%scans(scan_id)%d(j)%accept) then
@@ -517,7 +528,7 @@ contains
 
    ! This is implementing equation 16, adding up all the terms over all the sums
    ! the sum i is over the detector.
-  module subroutine accumulate_abscal(tod, scan, mask, s_sub, s_invsqrtN, A_abs, b_abs, handle, out, s_highres, mask_lowres, tod_arr)
+  module subroutine accumulate_abscal(tod, scan, mask, s_sub, s_invsqrtN, A_abs, b_abs, handle, mode, out, s_highres, mask_lowres, tod_arr, s_cal)
     implicit none
     class(comm_tod),                   intent(inout)  :: tod
     integer(i4b),                      intent(in)     :: scan
@@ -525,16 +536,19 @@ contains
     real(sp),          dimension(:,:), intent(in)     :: s_invsqrtN
     real(dp),          dimension(:),   intent(inout)  :: A_abs, b_abs
     type(planck_rng),                  intent(inout)  :: handle
+    character(len=*),                  intent(in)     :: mode
     logical(lgt), intent(in) :: out
     real(sp),          dimension(:,:), intent(in), optional :: s_highres
     real(sp),          dimension(:,:), intent(in), optional :: mask_lowres
     real(sp),          dimension(:,:), intent(in), optional :: tod_arr
+    real(sp),          dimension(:,:), intent(in), optional :: s_cal
  
     real(sp), allocatable, dimension(:,:)     :: residual
     real(sp), allocatable, dimension(:)       :: r_fill
     real(dp)     :: A, b, scale, dA, db
     integer(i4b) :: i, j, k, ext(2), ndet, ntod
     character(len=5) :: itext
+    character(len=2) :: dtext
 
     ndet = tod%ndet
     ntod = size(s_sub,1)
@@ -547,9 +561,22 @@ contains
           residual(:,j) = 0.
           cycle
        end if
+
+       r_fill = tod_arr(:,j)
        call fill_all_masked(r_fill, mask(:,j), ntod, trim(tod%operation) == 'sample', abs(real(tod%scans(scan)%d(j)%N_psd%sigma0, sp)), handle, tod%scans(scan)%chunk_num, tod%scans(scan)%d(j)%gain, s_highres(:,j))
-       r_fill = tod_arr(:,j) - s_sub(:,j)
+       r_fill = r_fill - s_sub(:,j)
        call tod%downsample_tod(r_fill, ext, residual(:,j))
+
+       if (.false. .and. trim(mode) == 'abscal') then
+          call int2string(tod%scanid(scan), itext)
+          call int2string(j, dtext)
+          open(58,file='gain_delta_'//itext//'_'//dtext//'_hires.dat', recl=1024)
+          write(58,*) "#", tod%scans(scan)%ntod, size(tod_arr)
+          do i = 1, size(tod_arr,1)
+             write(58,*) i, tod_arr(i,j), s_sub(i,j), tod_arr(i,j)-s_sub(i,j), s_cal(i,j), r_fill(i), s_highres(i,j), mask(i,j)
+          end do
+          close(58)
+       end if
     end do
 
 !!$    write(*,*) 'c'
@@ -558,12 +585,15 @@ contains
 !!$       write(58,*) k, residual(k,2)
 !!$    end do
 !!$    close(58)
-    
-!    call multiply_inv_N(tod, scan, residual, sampfreq=tod%samprate_lowres, pow=0.5d0)
-    do j = 1, ndet
-       if (.not. tod%scans(scan)%d(j)%accept) cycle
-       residual(:,j) = residual(:,j) / tod%scans(scan)%d(j)%N_psd%sigma0
-    end do
+
+    if (tod%diag_invN_gain .or. trim(mode) == 'relcal') then
+       do j = 1, ndet
+          if (.not. tod%scans(scan)%d(j)%accept) cycle
+          residual(:,j) = residual(:,j) / tod%scans(scan)%d(j)%N_psd%sigma0
+       end do
+    else
+       call multiply_inv_N(tod, scan, residual, sampfreq=tod%samprate_lowres, pow=0.5d0)
+    end if
     
 !!$    write(*,*) 'd'
 !!$    open(58,file='residual2_6700.dat', recl=1024)
@@ -574,46 +604,60 @@ contains
     
     do j = 1, ndet
        if (.not. tod%scans(scan)%d(j)%accept) cycle
-       if (present(mask_lowres)) then
-          dA = sum(s_invsqrtN(:,j) ** 2    * mask_lowres(:,j))
-          db = sum(s_invsqrtN(:,j) * residual(:,j) * mask_lowres(:,j))
-       else
-          dA = sum(s_invsqrtN(:,j) ** 2)
-          db = sum(s_invsqrtN(:,j) * residual(:,j))
-       end if
 
-       if (.false.) then
-       !if (j == 1 .and. tod%scanid(scan) == 11381) then
-          call int2string(tod%scanid(scan), itext)
-          open(58,file='gain_delta_'//itext//'.dat', recl=1024)
-          write(58,*) "#", tod%scans(scan)%ntod, size(tod_arr), db/dA
+!!$       if (present(mask_lowres)) then
+!!$          dA = sum(s_invsqrtN(:,j)**2                 * mask_lowres(:,j))
+!!$          db = sum(s_invsqrtN(:,j)    * residual(:,j) * mask_lowres(:,j))
+!!$       else
+!!$          dA = sum(s_invsqrtN(:,j)**2)
+!!$          db = sum(s_invsqrtN(:,j)    * residual(:,j))
+!!$       end if
+!!$       if (trim(mode) == 'relcal' .and. j == 6 .and. mod(tod%scanid(scan),1000) == 0) then
+!!$          write(*,*) 'dA, db', dA/sum(mask_lowres(:,j)), db/sum(mask_lowres(:,j))
+!!$       end if
+
+       dA = 0.d0; db = 0.d0
+       do i = 1, size(s_invsqrtN(:,j))
+          if (present(mask_lowres)) then
+             if (mask_lowres(i,j) < 0.5d0) cycle
+          end if
+          dA = dA + s_invsqrtN(i,j)**2
+          db = db + s_invsqrtN(i,j) * residual(i+ext(1)-1,j)
+       end do
+
+       !if (.false.) then
+       if (.false. .and. trim(mode) == 'abscal') then
+!          write(*,*) 'dA, db', dA, db
+          open(58,file='gain_delta_'//itext//'_'//dtext//'_lowres.dat', recl=1024)
+          write(58,*) "#", tod%scans(scan)%ntod, size(tod_arr), db, dA, db/dA
           do i = 1, size(s_invsqrtN(:,j))
-             !if (mask_lowres(i,j) == 1.) then
-                write(58,*) i, residual(i-ext(1)+1,j), s_invsqrtN(i,j), mask_lowres(i,j)!, tod_arr(i,j) - s_sub(i,j)
-             !end if
+                write(58,*) i, residual(i+ext(1)-1,j), s_invsqrtN(i,j), mask_lowres(i,j)
           end do
           close(58)
        end if
+       !write(*,fmt='(2i8,3f16.3)') tod%scanid(scan), j, dA, db, db/dA
        
-       if (dA == 0.) then
+       if (dA == 0.d0) then
           !tod%scans(scan)%d(j)%accept = .false.
-          !write(*,*) '| Rejecting scan in gain due to no unmasked samples: ', tod%scanid(scan), j
+          write(*,*) '| Rejecting scan in gain due to no unmasked samples: ', tod%scanid(scan), j
 !       else if (abs(db/sqrt(dA)) > 1000. .or. 1/sqrt(dA) < 1d-6) then
 !          tod%scans(scan)%d(j)%accept = .false.
 !          write(*,*) '| Rejecting scan in abs gain due to dubious uncertainty: ', tod%scanid(scan), j, db/dA, 1/sqrt(dA)
+          db = 0.d0
        else 
           A_abs(j) = A_abs(j) + dA
           b_abs(j) = b_abs(j) + db
           !write(*,*) scan, j, db/dA
+          db = db/dA
        end if
 
-!!$       !if (tod%scanid(scan) == 30 .and. out) then
-       if (.false. .and. j == 1 .and. dA > 0.d0) then
-          write(*,*) tod%scanid(scan), real(db/dA,sp), real(1/sqrt(dA),sp), '  # abs', j
-         !write(*,*) tod%scanid(scan), sum(abs(s_invN(:,j))), sum(abs(residual(:,j))), sum(abs(s_ref(:,j))), '  # absK', j
-!!$       else if (dA > 0.d0) then
-!!$          write(*,*) tod%scanid(scan), real(db/dA,sp), real(1/sqrt(dA),sp), '  # rel', j, tod%gain0(0), tod%scans(scan)%d(j)%gain
+       ! Store current contribution for output
+       if (trim(mode) == 'abscal') then
+          tod%scans(scan)%d(j)%gain_contrib(1) = db
+       else if (trim(mode) == 'relcal') then
+          tod%scans(scan)%d(j)%gain_contrib(2) = db
        end if
+
     end do
 
     deallocate(residual, r_fill)
@@ -667,6 +711,14 @@ contains
     call mpi_bcast(tod%gain0(0), 1,  MPI_DOUBLE_PRECISION, 0, &
          & tod%info%comm, ierr)
 
+    ! Override with manual value if requested by user
+    if (tod%abscal_override > 0.) then
+       if (tod%myid == 0) then
+          write(*,fmt='(a,f16.8,a,f16.8)') '  Abscal override = ', tod%abscal_override, ', estimated abscal = ', tod%gain0(0)
+       end if
+       tod%gain0(0) = tod%abscal_override
+    end if
+    
     do j = 1, tod%nscan
        do i = 1, tod%ndet
           tod%scans(j)%d(i)%gain = tod%gain0(0) + tod%gain0(i) + tod%scans(j)%d(i)%dgain
@@ -676,6 +728,72 @@ contains
     deallocate(A, b)
 
   end subroutine sample_abscal_from_orbital
+
+  ! Sample absolute gain from orbital dipole alone 
+  module subroutine sample_abscal_by_median(tod, handle)
+    implicit none
+    class(comm_tod),                   intent(inout)  :: tod
+    type(planck_rng),                  intent(inout)  :: handle
+
+    integer(i4b) :: i, j, n, n_tot, ierr, mpistat(MPI_STATUS_SIZE)
+    real(dp), allocatable, dimension(:) :: dgain, dgain_tot    
+
+    ! Collect contributions from all cores
+    allocate(dgain(tod%nscan*tod%ndet))
+    n = 0
+    do i = 1, tod%nscan
+       do j = 1, tod%ndet
+          if (tod%scans(i)%d(j)%accept) then
+             n = n + 1
+             dgain(n) = tod%scans(i)%d(j)%gain_contrib(1)
+          end if
+       end do
+    end do
+    
+    if (tod%myid == 0) then
+       ! Get all contributions
+       allocate(dgain_tot(tod%nscan_tot*tod%ndet))
+       dgain_tot(1:n) = dgain(1:n)
+       n_tot          = n
+       do i = 1, tod%info%nprocs-1
+          call mpi_recv(n, 1, MPI_INTEGER, i, 98, tod%info%comm, mpistat, ierr)
+          call mpi_recv(dgain_tot(n_tot+1:n_tot+n), n, MPI_DOUBLE_PRECISION, &
+               & i, 98, tod%info%comm, mpistat, ierr)
+          n_tot = n_tot + n
+       end do
+
+       ! Compute median
+       tod%gain0(0) = median(dgain_tot(1:n_tot))
+       write(*,*) '|      abscal = ', tod%gain0(0), mean(dgain_tot(1:n_tot)), n_tot
+       deallocate(dgain_tot)
+    else
+       call mpi_send(n, 1, MPI_INTEGER, 0, 98, tod%info%comm, ierr)
+       call mpi_send(dgain(1:n), n, MPI_DOUBLE_PRECISION, 0, 98, &
+            & tod%info%comm, ierr)
+    end if
+
+    ! Distribute to all cores
+    call mpi_bcast(tod%gain0(0), 1,  MPI_DOUBLE_PRECISION, 0, &
+         & tod%info%comm, ierr)
+
+    ! Override with manual value if requested by user
+    if (tod%abscal_override > 0.) then
+       if (tod%myid == 0) then
+          write(*,fmt='(a,f16.8,a,f16.8)') '  Abscal override = ', tod%abscal_override, ', estimated abscal = ', tod%gain0(0)
+       end if
+       tod%gain0(0) = tod%abscal_override
+    end if
+    
+    ! Update gains
+    do j = 1, tod%nscan
+       do i = 1, tod%ndet
+          tod%scans(j)%d(i)%gain = tod%gain0(0) + tod%gain0(i) + tod%scans(j)%d(i)%dgain
+       end do
+    end do
+
+    deallocate(dgain)
+
+  end subroutine sample_abscal_by_median
 
   ! Sample absolute gain from orbital dipole alone 
   module subroutine sample_relcal(tod, handle, A_abs, b_abs)

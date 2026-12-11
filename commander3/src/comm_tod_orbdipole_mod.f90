@@ -196,6 +196,11 @@ contains
     type(spline_type) :: s
     real(dp), dimension(:), allocatable :: x_vec, y_vec
 
+    if (sum(v_ref_next**2) == 0.d0) then
+       write(*,*) 'v_ref_next not initialized in compute_orbital_dipole'
+       stop
+    end if
+        
     subsample = 20
 
     f      = 1.d0; if (present(factor)) f = factor

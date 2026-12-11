@@ -465,7 +465,7 @@ contains
 
     ndelta      = cpar%num_bp_prop + 1
 
-    do i = 1,numband  
+    do i = 1,numband
        if (trim(data(i)%tod_type) == 'none') cycle
        if (iter .ne. 2 .and. mod(iter-1, data(i)%tod_freq) .ne. 0) then
           if (cpar%myid == 0) then
@@ -486,7 +486,7 @@ contains
           select type (c)
           class is (comm_diffuse_comp)
              if (trim(c%label) == 'cmb' .and. c%nmaps > 1) then
-                rms_EE2_prior = sqrt(0.308827d-01 * 2*pi/(2.*3.)) / c%cg_scale(2) / c%RJ2unit(2) ! LCDM, Planck 2018 best-fit, uK_cmb^2
+                !rms_EE2_prior = sqrt(0.308827d-01 * 2*pi/(2.*3.)) / c%cg_scale(2) / c%RJ2unit(2) ! LCDM, Planck 2018 best-fit, uK_cmb^2
                 gainmap        => comm_map(c%x)
              end if
           end select

@@ -652,7 +652,7 @@ contains
           end if
        end do
 
-       if (.false. .and. mod(self%scanid(scan),6000) == 0) then
+       if (.true. .and. i == 6 .and. mod(self%scanid(scan),1000) == 0) then
        !if (self%scanid(scan) == 1) then
           call int2string(self%scanid(scan), stext)
           call int2string(i, dtext)
@@ -693,7 +693,7 @@ contains
           end do
        end do
 
-       if (.false. .and. mod(self%scanid(scan),6000) == 0) then
+       if (.true. .and. i == 6 .and. mod(self%scanid(scan),1000) == 0) then
        !if (self%scanid(scan) == 1) then
           call int2string(self%scanid(scan), stext)
           call int2string(i, dtext)

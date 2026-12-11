@@ -78,6 +78,7 @@ module comm_tod_mod
   type :: comm_detscan
      character(len=30) :: label                             ! Detector label
      real(dp)          :: gain, dgain, gain_invsigma        ! Gain; assumed constant over scan
+     real(dp)          :: gain_contrib(3) = 0.d0            ! Contribution to {absgain,relgain,dgain} from current scan; for monitoring
      real(dp)          :: gain_def                          ! Default parameters
      real(dp)          :: chisq
      real(dp)          :: chisq_prop
@@ -203,12 +204,14 @@ module comm_tod_mod
      real(dp)     :: samprate, samprate_lowres                    ! Sample rate in Hz
      real(dp)     :: chisq_threshold                              ! Quality threshold in sigma
      real(dp)     :: sigma0_threshold                              ! Quality threshold for sigma0
+     real(dp)     :: abscal_override                              ! Manually fixed abscal if >0
      character(len=512) :: abscal_comps            ! List of components to calibrate against
      logical(lgt) :: compressed_tod
      logical(lgt) :: rawtod_dp               
      logical(lgt) :: apply_inst_corr
      logical(lgt) :: sample_abs_bp
      logical(lgt) :: symm_flags
+     logical(lgt) :: diag_invN_gain                ! Use diagonal invN in gain estimation
      character(len=16), allocatable, dimension(:) :: incl_objctr
      integer(i4b) :: num_emission_lines
      real(dp),          allocatable, dimension(:)   :: nu_line
@@ -613,6 +616,8 @@ contains
     self%max_npole_Tbol      = 0
     self%reload_TOD          = .false. ! Store in memory by default
     self%num_emission_lines  = 0
+    self%diag_invN_gain      = .true.   ! Set to false only if noise PSD is clean
+    self%abscal_override     = -1.d30
     
     ! Defaults; may be overriddrn, and should be set after the call to this routine
     self%rawtod_dp       = .false.
@@ -1908,7 +1913,7 @@ contains
     real(dp), allocatable, dimension(:,:,:) :: output
     real(dp), allocatable, dimension(:)     :: mjds
 
-    npar = 3+self%n_xi
+    npar = 6+self%n_xi
     if (self%baseline_order >= 0) npar = npar + self%baseline_order + 1
     allocate(output(self%nscan_tot,self%ndet,npar))
     allocate(  mjds(self%nscan_tot))
@@ -1926,9 +1931,10 @@ contains
              output(k,j,1)             = self%scans(i)%d(j)%gain
              output(k,j,2)             = merge(1.d0,0.d0,self%scans(i)%d(j)%accept)
              output(k,j,3)             = self%scans(i)%d(j)%chisq
-             output(k,j,4:3+self%n_xi) = self%scans(i)%d(j)%N_psd%xi_n
+             output(k,j,4:6)           = self%scans(i)%d(j)%gain_contrib
+             output(k,j,7:6+self%n_xi) = self%scans(i)%d(j)%N_psd%xi_n
              if (self%baseline_order >= 0) then
-                output(k,j,4+self%n_xi:npar) = self%scans(i)%d(j)%baseline
+                output(k,j,7+self%n_xi:npar) = self%scans(i)%d(j)%baseline
              end if
           end if
           if (j == 1) then
@@ -1992,7 +1998,8 @@ contains
        call write_hdf(chainfile, trim(adjustl(path))//'gain',   output(:,:,1))
        call write_hdf(chainfile, trim(adjustl(path))//'accept', output(:,:,2))
        call write_hdf(chainfile, trim(adjustl(path))//'chisq',  output(:,:,3))
-       call write_hdf(chainfile, trim(adjustl(path))//'xi_n',   output(:,:,4:3+self%n_xi))
+       call write_hdf(chainfile, trim(adjustl(path))//'gain_contrib',  output(:,:,4:6))
+       call write_hdf(chainfile, trim(adjustl(path))//'xi_n',   output(:,:,7:6+self%n_xi))
        call write_hdf(chainfile, trim(adjustl(path))//'MJD',    mjds)
        if (self%baseline_order >= 0) call write_hdf(chainfile, trim(adjustl(path))//'baseline',   output(:,:,4+self%n_xi:npar))
        call write_hdf(chainfile, trim(adjustl(path))//'polang', self%polang)
@@ -2480,6 +2487,7 @@ contains
        v_ref_next = v_ref
     else
        v_ref_next = self%v_sun(:,self%scanid(scan)+1)
+       if (all(v_ref_next == 0.d0)) v_ref_next = v_ref
     end if
 
     allocate(P(3,ntod))
@@ -3547,6 +3555,16 @@ contains
     call mpi_allreduce(MPI_IN_PLACE, self%v_sun, size(self%v_sun), &
          & MPI_DOUBLE_PRECISION, MPI_SUM, self%comm, ierr)
 
+!!$    if (self%myid==0) then
+!!$       open(58,file='vsun.dat', recl=1024)
+!!$       do i = 1, self%nscan_tot
+!!$          write(58,*) i, self%v_sun(:,i)
+!!$       end do
+!!$       close(58)
+!!$    end if
+!!$    call mpi_finalize(ierr)
+!!$    stop
+    
   end subroutine collect_v_sun
 
    subroutine precompute_zodi_lookups(self, cpar)

@@ -125,7 +125,8 @@ contains
     c%xi_n_nu_fit(3,:) = [0.001d0, 0.5d0]
     !c%xi_n_nu_fit(4,:) = [0.001d0, 10d0]
     !c%xi_n_nu_fit(5,:) = [0.001d0, 10d0]
-    c%xi_n_P_rms       = [10.d0, 0.1d0, 0.1d0] ! [sigma0, fknee, alpha]; sigma0 is not used
+    !c%xi_n_P_rms       = [10.d0, 0.1d0, 0.1d0] ! [sigma0, fknee, alpha]
+    c%xi_n_P_rms       = [-1.d0, 0.1d0, 0.1d0] ! [sigma0, fknee, alpha]; sigma0 is not used
     c%f_spin           = 1./60.                 ! Planck spin frequency in Hz
 
     !c%xi_n_P_rms      = [-1.d0] ! [sigma0]; sigma0 is not used
@@ -164,33 +165,45 @@ contains
        c%sigma0_threshold = 1.d30  !100.d0
        c%accept_threshold = 0.8d0
        c%correct_sl       = .true.
-       c%orb_4pi_beam    = .true.
+       c%orb_4pi_beam     = .true.
+       c%diag_invN_gain   = .false.
+       c%abscal_override  = -0.12300
     else if (c%freq(1:3) == "143") then
        c%chisq_threshold  = 300d0
        c%sigma0_threshold = 1.d30  !100.d0
        c%accept_threshold = 0.8d0
        c%correct_sl       = .true.
-       c%orb_4pi_beam    = .true.
+       c%orb_4pi_beam     = .true.
+       c%diag_invN_gain   = .false.
+       c%abscal_override  = -0.165336   ! 0.1660
     else if (c%freq(1:3) == "217") then
        c%chisq_threshold  = 500d0
        c%sigma0_threshold = 1.d30  !100.d0
        c%accept_threshold = 0.8d0
        c%correct_sl       = .true.
-       c%orb_4pi_beam    = .true.
+       c%orb_4pi_beam     = .true.
+       c%diag_invN_gain   = .false.
+       c%abscal_override  = -0.106212    !0.1060
     else if (c%freq(1:3) == "353") then
        c%chisq_threshold  = 1000.d0
        c%sigma0_threshold = 1000.d0
        c%accept_threshold = 0.8d0
        c%correct_sl       = .true.
-       c%orb_4pi_beam    = .true.
+       c%orb_4pi_beam     = .true.
+       c%diag_invN_gain   = .false.
+       c%abscal_override  = -3.511265501451102E-002 * 0.94 * 0.985 * 0.98
     else if (c%freq(1:3) == "545") then
        c%chisq_threshold  = 1.d30
        c%correct_sl       = .false.
-       c%orb_4pi_beam    = .false.
+       c%orb_4pi_beam     = .false.
+       c%diag_invN_gain   = .false.
+       c%abscal_override  = -0.00235230
     else if (c%freq(1:3) == "857") then
        c%chisq_threshold  = 1.d30
        c%correct_sl       = .false.
-       c%orb_4pi_beam    = .false.
+       c%orb_4pi_beam     = .false.
+       c%diag_invN_gain   = .false.
+       c%abscal_override  = -43.2393
     end if
 
 
@@ -297,10 +310,10 @@ contains
     if (.true. .or. c%freq(1:3) /= "353") then
        c%dynmask%threshold_extreme      = 20.0  ! in units of white noise sigma
        c%dynmask%threshold_singlesamp   =  5.0  ! in units of residual sigma
-       !c%dynmask%threshold_excessRMS(1) =  1.5  ! in units of residual sigma
-       !c%dynmask%window_excessRMS(1)    =    5  ! window size in number of samples
-       !c%dynmask%threshold_excessRMS(2) =  2.0  ! in units of residual sigma
-       !c%dynmask%window_excessRMS(2)    =   50  ! window size in number of samples
+       c%dynmask%threshold_excessRMS(1) =  2.0  ! in units of residual sigma
+       c%dynmask%window_excessRMS(1)    =    5  ! window size in number of samples
+       c%dynmask%threshold_excessRMS(2) =  2.0  ! in units of residual sigma
+       c%dynmask%window_excessRMS(2)    =   50  ! window size in number of samples
     end if
 
     call timer%stop(TOD_INIT, id_abs)
@@ -409,14 +422,14 @@ contains
     sample_abs_bandpass   = .false.                ! don't sample absolute bandpasses
     if (.false.) then ! Debug
        ! Do data selection, then start sampling
-       sample_gain           = .false. !iter  > 0 !.true.                 
+       sample_gain           = iter  > 1 !.true.                 
        sample_abscal         = sample_gain
-       make_dyn_mask         = .false. ! iter == 1
        sample_ncorr          = .false. ! iter  > 0 !.true.
        sample_xi_n           = .false.
-       select_data           = .false. !iter == 1
+       select_data           = iter == 1
+       make_dyn_mask         = iter == 1
        sample_adc            = .false. !.false. !iter  > 1 !.true.
-       sample_co             = self%num_emission_lines > 0
+       sample_co             = .false. !self%num_emission_lines > 0
        sample_cray           = .false.
     else if (trim(self%init_from_HDF) == 'none') then
        ! Initialize slowly if not HDF init
@@ -427,7 +440,7 @@ contains
        sample_xi_n           = iter > 15 
        select_data           = .false. ! self%first_call  
        sample_adc            = .false. !iter  > 0 ! 3 !.true.
-       sample_co             = self%num_emission_lines > 0
+       sample_co             = self%num_emission_lines > 0 .and. iter > 5
        sample_cray           = .false. ! iter  > 0
     else
        ! Do data selection, then start sampling
@@ -467,7 +480,7 @@ contains
     end if
 
     oper_minimal = get_sd_operation_code([SD_TOT,SD_BASE,SD_IND,SD_MASK,SD_TOD,&
-         & SD_SKY,SD_BP,SD_ORB,SD_INST,SD_DARK,SD_NCORR])
+         & SD_SKY,SD_GAIN,SD_BP,SD_ORB,SD_INST,SD_DARK,SD_NCORR])
     oper_default = oper_minimal
     !if (sample_ncorr)    oper_default = add_sd_operation_code(oper_default, SD_NCORR)
     if (self%correct_sl) oper_default = add_sd_operation_code(oper_default, SD_SL)
@@ -585,11 +598,11 @@ contains
        call demodulate_tod(sd, self, i)
 
        ! Estimate pre-deconvolution white noise rms
-       do j = 1, self%ndet
-          if (.not. self%scans(i)%d(j)%accept) cycle
-          !call sample_noise_psd(self, sd, handle, chaindir, only_sigma0=.true., dec_wn=dec_wn, sigma0_out=self%scans(i)%d(j)%N_psd%sigma0_preproc)
-          call sample_noise_psd(self, sd, handle, chaindir, only_sigma0=.true., dec_wn=dec_wn)
-       end do
+!!$       do j = 1, self%ndet
+!!$          if (.not. self%scans(i)%d(j)%accept) cycle
+!!$          !call sample_noise_psd(self, sd, handle, chaindir, only_sigma0=.true., dec_wn=dec_wn, sigma0_out=self%scans(i)%d(j)%N_psd%sigma0_preproc)
+!!$          call sample_noise_psd(self, sd, handle, chaindir, only_sigma0=.true., dec_wn=dec_wn)
+!!$       end do
        ! Deconvolve high-frequency roll-off
 !!$       do j = 1, self%ndet
 !!$          if (.not. self%scans(i)%d(j)%accept) cycle
@@ -798,6 +811,9 @@ contains
           call init_scan_data(self, i, oper_default, TODMASK_NCORR, sd, handle=handle)
        end if
 
+       ! Sample white noise level
+       call sample_noise_psd(self, sd, handle, chaindir, only_sigma0=.true., dec_wn=dec_wn)
+
        ! Sample correlated noise
        if (sample_ncorr) then
           call sample_n_corr(self, sd, handle, globalmono=.true.)
@@ -810,13 +826,12 @@ contains
              !call sample_noise_psd(self, sd, handle, chaindir)
              deallocate(freqmask)
           else
-             call sample_noise_psd(self, sd, handle, chaindir, only_sigma0=.true., dec_wn=dec_wn)
+             !call sample_noise_psd(self, sd, handle, chaindir, only_sigma0=.true., dec_wn=dec_wn)
           end if
        else
           call sample_n_corr(self, sd, handle, onlymono=.true.)
-          call sample_noise_psd(self, sd, handle, chaindir, only_sigma0=.true., dec_wn=dec_wn)
+          !call sample_noise_psd(self, sd, handle, chaindir, only_sigma0=.true., dec_wn=dec_wn)
        end if
-
 
        ! Compute chisquare
        do j = 1, sd%ndet

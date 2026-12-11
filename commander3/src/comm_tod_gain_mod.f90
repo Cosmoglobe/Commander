@@ -143,18 +143,20 @@ interface
 
    ! This is implementing equation 16, adding up all the terms over all the sums
    ! the sum i is over the detector.
-  module subroutine accumulate_abscal(tod, scan, mask, s_sub, s_invsqrtN, A_abs, b_abs, handle, out, s_highres, mask_lowres, tod_arr)
+  module subroutine accumulate_abscal(tod, scan, mask, s_sub, s_invsqrtN, A_abs, b_abs, handle, mode, out, s_highres, mask_lowres, tod_arr, s_cal)
     implicit none
     class(comm_tod),                   intent(inout)  :: tod
     integer(i4b),                      intent(in)     :: scan
     real(sp),          dimension(:,:), intent(in)     :: mask, s_sub
     real(sp),          dimension(:,:), intent(in)     :: s_invsqrtN
     real(dp),          dimension(:),   intent(inout)  :: A_abs, b_abs
+    character(len=*),                  intent(in)     :: mode
     type(planck_rng),                  intent(inout)  :: handle
     logical(lgt), intent(in) :: out
     real(sp),          dimension(:,:), intent(in), optional :: s_highres
     real(sp),          dimension(:,:), intent(in), optional :: mask_lowres
     real(sp),          dimension(:,:), intent(in), optional :: tod_arr
+    real(sp),          dimension(:,:), intent(in), optional :: s_cal
   end subroutine accumulate_abscal
 
   ! Sample absolute gain from orbital dipole alone 
@@ -165,6 +167,13 @@ interface
     real(dp),            dimension(:), intent(in)     :: A_abs, b_abs
   end subroutine sample_abscal_from_orbital
 
+  ! Sample absolute gain from orbital dipole alone 
+  module subroutine sample_abscal_by_median(tod, handle)
+    implicit none
+    class(comm_tod),                   intent(inout)  :: tod
+    type(planck_rng),                  intent(inout)  :: handle
+  end subroutine sample_abscal_by_median
+  
   ! Sample absolute gain from orbital dipole alone 
   ! Eirik: Change this routine to sample the constant offset per radiometer; put the result in tod%gain0(i)
   module subroutine sample_relcal(tod, handle, A_abs, b_abs)
