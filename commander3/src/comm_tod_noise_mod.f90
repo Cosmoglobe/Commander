@@ -526,7 +526,7 @@ contains
     real(dp)     :: s, res, log_nu, samprate, gain, dlog_nu, nu, xi_n, ps_d, ps_s
     real(dp)     :: alpha, sigma0, fknee, x_in(3), prior_fknee(2), prior_alpha(2), alpha_dpc, fknee_dpc, P_uni(2), threshold, s0
     character(len=6) :: stext
-    character(len=2) :: dtext
+    character(len=4) :: dtext   ! detector index in the debug file names; SPIDER has up to 1184 detectors
     character(len=1024) :: filename
     real(sp),     allocatable, dimension(:) :: dt, ps, res0, mask0
     complex(spc), allocatable, dimension(:) :: dv
@@ -684,8 +684,8 @@ contains
              !if (self%scanid(scan) == 100 .and. i == 1) write(*,*) 'xi_n = ', k, real(self%scans(scan)%d(i)%N_psd%xi_n,sp)
           end do
        end do
-
-       if (mod(self%scanid(scan),5000) == 0) then
+       ! This block below is for testing, it records the noise psd every 500th scanid. Overwrites every gibbs iter
+       if (mod(self%scanid(scan),500) == 0) then
        !if (self%scanid(scan) == 1) then
           call int2string(self%scanid(scan), stext)
           call int2string(i, dtext)

@@ -76,16 +76,16 @@ contains
     if (trim(c%freq) == 'SPIDER_150') then
        c%xi_n_nu_fit(1,:) = [2.d0, 10d0]       ! sigma0: white-noise band, above fknee and below Nyquist for a 5x decimated spider (~11.9 Hz)
        c%xi_n_P_uni(1,:)  = [0.01d0, 50.d0]    ! sigma0: Tighten these later
-       c%xi_n_nu_fit(2,:) = [0.d0, 1.d0]       ! More than max(2*fknee upper bound)
-       c%xi_n_nu_fit(3,:) = [0.d0, 1.d0]       ! More than max(2*fknee upper bound)
-       c%xi_n_P_uni(2,:)  = [0.0010d0, 0.45d0] ! fknee
+       c%xi_n_nu_fit(2,:) = [0.d0, 1.d0]       ! fknee/alpha fit range; its top is the fknee upper bound, as in Commander4
+       c%xi_n_nu_fit(3,:) = [0.d0, 1.d0]       ! fknee/alpha fit range; its top is the fknee upper bound, as in Commander4
+       c%xi_n_P_uni(2,:)  = [0.0010d0, 1.d0]   ! fknee
        c%xi_n_P_uni(3,:)  = [-2.8d0, -0.4d0]   ! alpha
     else if (trim(c%freq) == 'SPIDER_90') then
        c%xi_n_nu_fit(1,:) = [2.d0, 10d0]       ! sigma0: white-noise band, above fknee and below Nyquist for a 5x decimated spider (~11.9 Hz)
        c%xi_n_P_uni(1,:)  = [0.01d0, 50.d0]    ! sigma0
-       c%xi_n_nu_fit(2,:) = [0.d0, 1.d0]       ! More than max(2*fknee upper bound)
-       c%xi_n_nu_fit(3,:) = [0.d0, 1.d0]       ! More than max(2*fknee upper bound)
-       c%xi_n_P_uni(2,:)  = [0.002d0, 0.40d0]  ! fknee
+       c%xi_n_nu_fit(2,:) = [0.d0, 1.d0]       ! fknee/alpha fit range; its top is the fknee upper bound, as in Commander4
+       c%xi_n_nu_fit(3,:) = [0.d0, 1.d0]       ! fknee/alpha fit range; its top is the fknee upper bound, as in Commander4
+       c%xi_n_P_uni(2,:)  = [0.002d0, 1.d0]    ! fknee
        c%xi_n_P_uni(3,:)  = [-2.8d0, -0.4d0]   ! alpha
     else
        write(*,*) 'Invalid SPIDER frequency label = ', trim(c%freq)
