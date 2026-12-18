@@ -1,0 +1,8 @@
+# AKARI 160 default parameters
+
+BAND_NSIDE&&&                  = 4096
+BAND_LMAX&&&                   = 8192
+BAND_PIXEL_WINDOW&&&           = common/pixwind/pixel_window_n4096.fits
+
+BAND_MAPFILE&&&                = akari/maps/akari_160_1_4096.fits
+BAND_NOISEFILE&&&              = akari/rms/akari_160_temprms_4096.fits
